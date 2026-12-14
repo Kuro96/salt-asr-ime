@@ -37,6 +37,7 @@ jobs:
     env:
       VARIANT: ${{ inputs.release && 'release' || 'debug' }}
       NDK_VERSION: '28.2.13676358'
+      BAZEL_VERSION: '7.6.1'
       BUILD_TOOLS: '35.0.0'
     defaults:
       run:
@@ -55,14 +56,14 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' "build-tools;$BUILD_TOOLS"
 
-      - name: Cache the two stripped LiteRT-LM libraries
+      - name: Cache LiteRT-LM for arm64-v8a
         id: litert
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: app/build/generated/litert
-          key: litert-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**', '.github/workflows/ci.yml') }}
+          path: app/build/generated/litert/arm64-v8a/libsalt_litert.so
+          key: litert-arm64-v8a-${{ env.NDK_VERSION }}-${{ env.BAZEL_VERSION }}-${{ hashFiles('native/**', '!native/**/*.md') }}
 
-      - name: Build LiteRT-LM for arm64-v8a and x86_64
+      - name: Build LiteRT-LM for arm64-v8a
         if: steps.litert.outputs.cache-hit != 'true'
         run: |
           # A cold Bazel build alone needs about 12 GiB on the hosted runner.
@@ -74,7 +75,7 @@ jobs:
           export SALT_JOBS
           mkdir -p "$SALT_LITERT_BUILD"
           bazel="$SALT_LITERT_BUILD/bazel"
-          curl -fsSL --retry 3 https://releases.bazel.build/7.6.1/release/bazel-7.6.1-linux-x86_64 -o "$bazel"
+          curl -fsSL --retry 3 "https://releases.bazel.build/$BAZEL_VERSION/release/bazel-$BAZEL_VERSION-linux-x86_64" -o "$bazel"
           echo "ac6249d1192aea9feaf49dfee2ab50c38cee2454b00cf29bbec985a11795c025  $bazel" | sha256sum -c -
           chmod +x "$bazel"
           bash native/build-litert.sh app/build/generated/litert
@@ -96,10 +97,9 @@ jobs:
             "$tools/apksigner" verify "$apk"
           fi
           "$tools/zipalign" -c -P 16 4 "$apk"
-          for abi in arm64-v8a x86_64; do
-            for lib in libsalt_litert libonnxruntime libonnxruntime4j_jni; do
-              unzip -tq "$apk" "lib/$abi/$lib.so"
-            done
+          "$tools/aapt" dump badging "$apk" | grep -Fx "native-code: 'arm64-v8a'"
+          for lib in libsalt_litert libonnxruntime libonnxruntime4j_jni; do
+            unzip -tq "$apk" "lib/arm64-v8a/$lib.so"
           done
           echo "path=$apk" >> "$GITHUB_OUTPUT"
 

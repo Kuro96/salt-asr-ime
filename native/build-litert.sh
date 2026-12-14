@@ -31,15 +31,8 @@ cd "$src"
 mkdir -p omni/salt
 cp "$here"/litert/{BUILD,recognizer.cc,speaker_features.cc} omni/salt/
 export PATH="$work:$PATH"
-for abi in arm64-v8a x86_64; do
-    case $abi in
-        arm64-v8a) arch=arm64 ;;
-        x86_64) arch=x86_64 ;;
-        *) exit 2 ;;
-    esac
-    bazel --output_user_root="$work/b" --host_jvm_args=-Xmx3200m build -c opt \
-        --config=android_"$arch" --jobs="${SALT_JOBS:-7}" --copt=-O2 //omni/salt:libsalt_litert.so
-    mkdir -p "$output/$abi"
-    "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
-        -o "$output/$abi/libsalt_litert.so" bazel-bin/omni/salt/libsalt_litert.so
-done
+bazel --output_user_root="$work/b" --host_jvm_args=-Xmx3200m build -c opt \
+    --config=android_arm64 --jobs="${SALT_JOBS:-7}" --copt=-O2 //omni/salt:libsalt_litert.so
+mkdir -p "$output/arm64-v8a"
+"$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" \
+    -o "$output/arm64-v8a/libsalt_litert.so" bazel-bin/omni/salt/libsalt_litert.so

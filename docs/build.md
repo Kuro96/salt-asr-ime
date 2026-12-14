@@ -22,9 +22,9 @@ export LITERT_NDK="$ANDROID_HOME/ndk/28.2.13676358"
 ./gradlew :app:assembleDebug :app:lintDebug
 ```
 
-输出文件为 `app/build/outputs/apk/debug/app-debug.apk`，包含 `arm64-v8a` 和 `x86_64` 两套原生库。APK 自带 Silero VAD、[3D-Speaker CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) 和 ONNX Runtime。Qwen3-ASR 权重在设备上[单独安装](configuration.md#安装模型)。
+输出文件为 `app/build/outputs/apk/debug/app-debug.apk`，目标架构为 `arm64-v8a`。APK 自带 Silero VAD、[3D-Speaker CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) 和 ONNX Runtime。Qwen3-ASR 权重在设备上[单独安装](configuration.md#安装模型)。
 
-首次构建时，[原生构建脚本](../native/build-litert.sh)下载固定版本的 LiteRT-LM，校验源码 SHA-256，再用 Bazel 编译两套 JNI 库。源码和 Bazel 缓存默认放在 `~/.cache/salt-asr-work/omni`。磁盘空间不足时，可将 `SALT_LITERT_BUILD` 指向其他目录；内存不足时，可调低 `SALT_JOBS` 限制并行编译任务数。
+首次构建时，[原生构建脚本](../native/build-litert.sh)下载固定版本的 LiteRT-LM，校验源码 SHA-256，再用 Bazel 编译 ARM64 JNI 库。源码和 Bazel 缓存默认放在 `~/.cache/salt-asr-work/omni`。磁盘空间不足时，可将 `SALT_LITERT_BUILD` 指向其他目录；内存不足时，可调低 `SALT_JOBS` 限制并行编译任务数。
 
 ## 项目结构
 
@@ -45,6 +45,6 @@ export LITERT_NDK="$ANDROID_HOME/ndk/28.2.13676358"
 
 ## 自动检查
 
-[Android CI](../.github/workflows/ci.yml) 在分支推送和 PR 中按文件路径判断是否需要构建。应用源码、资源、原生代码、Gradle 构建文件或 CI 工作流有变化时，执行 Lint、单元测试任务和 Debug 构建，再检查 APK 签名、双架构原生库和 16 KiB 对齐。仅改文档或同文示例时跳过构建。也可从 Actions 手动运行。
+[Android CI](../.github/workflows/ci.yml) 按整次推送或 PR 的文件变化决定是否构建。仅改文档或同文示例时跳过。若同时修改了应用源码、资源、原生代码、Gradle 构建文件或 `ci.yml`，则执行 Lint、单元测试任务和 Debug 构建，再检查签名、`arm64-v8a` 原生库和 16 KiB 对齐。也可从 Actions 手动运行。
 
-CI 按 `native/` 和工作流内容缓存两套 LiteRT-LM 动态库，命中时直接用于打包。
+同一分支有构建进行时，后续构建排队等待，只保留最新的待运行任务。CI 按原生构建脚本、源码和 NDK、Bazel 版本缓存 ARM64 动态库，命中时直接用于打包。
