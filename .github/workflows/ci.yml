@@ -1,0 +1,99 @@
+name: Android CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      VARIANT: ${{ inputs.release && 'release' || 'debug' }}
+      NDK_VERSION: '28.2.13676358'
+      BUILD_TOOLS: '35.0.0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' "build-tools;$BUILD_TOOLS"
+
+      - name: Cache the two stripped LiteRT-LM libraries
+        id: litert
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/build/generated/litert
+          key: litert-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**', '.github/workflows/ci.yml') }}
+
+      - name: Build LiteRT-LM for arm64-v8a and x86_64
+        if: steps.litert.outputs.cache-hit != 'true'
+        run: |
+          # A cold Bazel build alone needs about 12 GiB on the hosted runner.
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup
+          sdkmanager "ndk;$NDK_VERSION"
+          export LITERT_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          export SALT_LITERT_BUILD="$RUNNER_TEMP/salt-litert"
+          SALT_JOBS=$(nproc)
+          export SALT_JOBS
+          mkdir -p "$SALT_LITERT_BUILD"
+          bazel="$SALT_LITERT_BUILD/bazel"
+          curl -fsSL --retry 3 https://releases.bazel.build/7.6.1/release/bazel-7.6.1-linux-x86_64 -o "$bazel"
+          echo "ac6249d1192aea9feaf49dfee2ab50c38cee2454b00cf29bbec985a11795c025  $bazel" | sha256sum -c -
+          chmod +x "$bazel"
+          bash native/build-litert.sh app/build/generated/litert
+
+      - name: Lint, unit tests and APK
+        run: |
+          # The native step or its exact cache hit supplies buildLiteRt's outputs.
+          ./gradlew --no-daemon --max-workers=2 -x :app:buildLiteRt \
+            ":app:lint${VARIANT^}" ":app:test${VARIANT^}UnitTest" ":app:assemble${VARIANT^}"
+
+      - name: Verify APK contents and alignment
+        id: apk
+        run: |
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          if [[ $VARIANT == release ]]; then
+            apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          else
+            "$tools/apksigner" verify "$apk"
+          fi
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          for abi in arm64-v8a x86_64; do
+            for lib in libsalt_litert libonnxruntime libonnxruntime4j_jni; do
+              unzip -tq "$apk" "lib/$abi/$lib.so"
+            done
+          done
+          echo "path=$apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.release && 'release-unsigned' || 'debug-apk' }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.release && 1 || 7 }}
+          compression-level: 0
