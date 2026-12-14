@@ -3,7 +3,19 @@ name: Android CI
 on:
   push:
     branches: ['**']
+    paths: &android_inputs
+      - 'app/**'
+      - 'native/**'
+      - 'gradle/**'
+      - '*.gradle'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/workflows/ci.yml'
+      - '!**/*.md'
   pull_request:
+    paths: *android_inputs
   workflow_dispatch:
   workflow_call:
     inputs:
