@@ -128,7 +128,7 @@ final class ModelFiles {
             try {
                 transfer(app, model, uri);
                 MAIN.post(() -> select(app, new Selection(model, selected(app).mode)));
-                // 0.3.x stored a separate set of weights. Retire it after the first verified install.
+                // Reclaim space from the ONNX weights only after verifying the LiteRT-LM file.
                 try {
                     deleteDirectory(new File(app.getNoBackupFilesDir(),
                             "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"));
