@@ -1,0 +1,5 @@
+# Trime 3.3.13 自带的 trime.yaml 主题：保留单击空格，长按切换到语音输入法。
+patch:
+  "preset_keyboards/default/keys/@43/long_click": VOICE_ASSIST
+  "preset_keyboards/qwerty0/keys/@43/long_click": VOICE_ASSIST
+  "preset_keyboards/qwerty/keys/@33/long_click": VOICE_ASSIST
