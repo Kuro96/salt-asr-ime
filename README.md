@@ -125,3 +125,7 @@ export LITERT_NDK=/path/to/android-ndk-r28c
 `native/build-litert.sh` 下载固定版本的 LiteRT-LM，校验源码 SHA-256，为 `arm64-v8a` 和 `x86_64` 编译 JNI 库。源码和 Bazel 缓存默认放在 `~/.cache/salt-asr-work/omni`，可通过 `SALT_LITERT_BUILD` 指定其他目录，用 `SALT_JOBS` 调整并行数。APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`，包含 Silero VAD、[3D-Speaker CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) 和运行它们的 ONNX Runtime。听写模型在设备上单独安装。
 
 参见 [从语音键到上屏](docs/voice-interaction.md) 和 [端侧多语言 ASR 调研](docs/model-selection.md)。
+
+## GitHub Actions
+
+[Android CI](.github/workflows/ci.yml) 在推送分支、提交 PR 或手动运行时执行 Lint、单元测试任务和 Debug 构建。通过签名、双架构原生库和 16 KiB 对齐检查后，可在工作流的 **Artifacts → debug-apk** 下载安装包，保留 7 天。首次运行会编译 LiteRT-LM，后续按 `native/` 和构建工作流内容复用两份原生库。
