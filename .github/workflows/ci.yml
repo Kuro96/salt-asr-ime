@@ -40,7 +40,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-35' "build-tools;$BUILD_TOOLS"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' "build-tools;$BUILD_TOOLS"
 
       - name: Cache the two stripped LiteRT-LM libraries
         id: litert
@@ -54,7 +55,7 @@ jobs:
         run: |
           # A cold Bazel build alone needs about 12 GiB on the hosted runner.
           sudo rm -rf /usr/share/dotnet /usr/local/.ghcup
-          sdkmanager "ndk;$NDK_VERSION"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
           export LITERT_NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
           export SALT_LITERT_BUILD="$RUNNER_TEMP/salt-litert"
           SALT_JOBS=$(nproc)
