@@ -2,6 +2,7 @@ package app.salt.asr;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -23,6 +24,7 @@ public final class CorrectionActivity extends Activity {
     private static final String EDITOR = "app.salt.asr.correction";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Session pending;
+    private static Session closing;
     private static final Runnable EXPIRE = () -> pending = null;
 
     // Never carry the old InputConnection across a keyboard switch.
@@ -35,6 +37,7 @@ public final class CorrectionActivity extends Activity {
         final DictationPrefs.Language language;
         DraftEditor.Draft edit;
         Runnable complete;
+        boolean keyboardRequested;
         boolean ready;
 
         Session(EditorInfo target, DraftEditor.Saved saved, DictationPrefs.Language language) {
@@ -46,22 +49,43 @@ public final class CorrectionActivity extends Activity {
         }
     }
 
-    static void open(VoiceIme ime, DraftEditor.Saved saved, DictationPrefs.Language language) {
+    static boolean open(VoiceIme ime, DraftEditor.Saved saved, DictationPrefs.Language language) {
         MAIN.removeCallbacks(EXPIRE);
         pending = new Session(ime.getCurrentInputEditorInfo(), saved, language);
-        ime.startActivity(new Intent(ime, CorrectionActivity.class)
+        Intent intent = new Intent(ime, CorrectionActivity.class)
                 .putExtra(EDITOR, pending.id)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS));
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+        try {
+            ime.startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            pending = null;
+            Log.w("SaltAsr", "Could not open correction editor", e);
+            return false;
+        }
+        // Android can silently block a launch. Keep the panel active until we connect.
+        MAIN.postDelayed(EXPIRE, 60_000);
+        return true;
     }
 
     static boolean isEditor(EditorInfo info) {
         return info != null && "app.salt.asr".equals(info.packageName) && EDITOR.equals(info.privateImeOptions);
     }
 
-    static void completeFromKeyboard() {
-        // Selecting Salt in the editor (e.g. the keyboard's voice key) is
-        // also a shortcut for Done. Never start a recording in this field.
-        if (pending != null && pending.complete != null) pending.complete.run();
+    static boolean isClosing() {
+        return closing != null;
+    }
+
+    static void onEditorConnected(VoiceIme ime) {
+        if (pending == null || pending.ready) return;
+        if (!pending.keyboardRequested) {
+            pending.keyboardRequested = true;
+            if (!ime.switchToPreviousInputMethod()) {
+                ime.getSystemService(InputMethodManager.class).showInputMethodPicker();
+            }
+        } else if (pending.complete != null) {
+            // Selecting Salt again from the keyboard is a shortcut for Done.
+            pending.complete.run();
+        }
     }
 
     static Session take(EditorInfo target) {
@@ -82,6 +106,7 @@ public final class CorrectionActivity extends Activity {
             finish();
             return;
         }
+        MAIN.removeCallbacks(EXPIRE);
         session = pending;
         Ui ui = new Ui(this);
         LinearLayout root = ui.column();
@@ -125,9 +150,15 @@ public final class CorrectionActivity extends Activity {
         super.onPause();
     }
 
+    @Override protected void onStop() {
+        if (closing == session) closing = null;
+        super.onStop();
+    }
+
     private void prepareReturn(boolean accept) {
         session.edit = accept ? draft.snapshot() : null;
         session.ready = true;
+        closing = session;
         MAIN.postDelayed(EXPIRE, 60_000);
     }
 

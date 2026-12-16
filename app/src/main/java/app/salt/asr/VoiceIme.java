@@ -28,6 +28,7 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
     private boolean returnAfterSubmit;
     private boolean awaitingFrame;
     private boolean visible;
+    private boolean resumeReview;
     private boolean leaving;
     private boolean entering = true;
 
@@ -58,6 +59,7 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
     };
 
     @Override public View onCreateInputView() {
+        resumeReview = false;
         if (session != null) session.cancel();
         panel = new DictationPanel(this, "上屏", this, this::correct);
         session = new DictationSession(this, panel);
@@ -79,12 +81,13 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
     @Override public void onStartInput(EditorInfo info, boolean restarting) {
         super.onStartInput(info, restarting);
         if (CorrectionActivity.isEditor(info)) {
+            if (leaving) return;
             leaving = true;
             closeEditor();
-            CorrectionActivity.completeFromKeyboard();
+            CorrectionActivity.onEditorConnected(this);
             return;
         }
-        if (restarting && connected() && canDictate(info) && (visible || awaitingFrame)) return;
+        if (restarting && connected() && canDictate(info) && (visible || awaitingFrame || resumeReview)) return;
         closeEditor();
         main.removeCallbacks(afterHide);
         leaving = false;
@@ -107,8 +110,12 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
         super.onStartInputView(info, restarting);
         main.removeCallbacks(afterHide);
         if (leaving || visible) return;
+        // Returning from correction can hide and re-show the same input view
+        // just after the first frame has consumed the saved draft.
+        boolean resume = resumeReview && connected() && canDictate(info);
+        resumeReview = false;
         editor = getCurrentInputConnection();
-        refresh();
+        if (!resume) refresh();
         awaitingFrame = true;
         // startInputView runs before Window.show(). A one-shot post can run while the
         // surface is still hidden. Wait for the actual panel to participate in a draw.
@@ -123,7 +130,7 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
                     visible = true;
                     entering = false;
                     trace(hasEditor() ? "面板已显示" : "未连接输入框");
-                    if (hasEditor() && restoreCorrection()) return true;
+                    if (resume || (hasEditor() && restoreCorrection())) return true;
                     if (view.ready() && SharedConfig.active(VoiceIme.this)
                             .getBoolean(DictationPrefs.AUTO_START, true)) start();
                 }
@@ -148,6 +155,7 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
         stopWaiting();
         if (session != null) session.cancel();
         editor = null;
+        resumeReview = false;
         visible = false;
     }
 
@@ -164,8 +172,13 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
     @Override public void onWindowHidden() {
         super.onWindowHidden();
         if (session != null) session.cancel();
-        // A transient hide while switching input methods is not a Back action.
-        if (visible && !leaving) main.postDelayed(afterHide, 300);
+        if (visible && !leaving) {
+            resumeReview = panel.reviewing();
+            // The closing editor can hide the IME after the original field
+            // regained focus, especially when returning via the voice key.
+            if (resumeReview && CorrectionActivity.isClosing()) waitForPanel();
+            else main.postDelayed(afterHide, 300);
+        }
         visible = false;
     }
 
@@ -259,13 +272,10 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
             panel.showMessage("输入框已切换");
             return;
         }
-        if (!switchToPreviousInputMethod()) {
-            panel.showMessage("请先从常用键盘切到 Salt");
-            return;
+        // Switching away first revokes the IME's permission to open the editor.
+        if (!CorrectionActivity.open(this, panel.saveDraft(), selected)) {
+            panel.showMessage("无法打开修正窗口");
         }
-        leaving = true;
-        stopWaiting();
-        CorrectionActivity.open(this, panel.saveDraft(), selected);
     }
 
     private boolean restoreCorrection() {

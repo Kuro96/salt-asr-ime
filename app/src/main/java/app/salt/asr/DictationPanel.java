@@ -277,6 +277,10 @@ final class DictationPanel extends LinearLayout implements DictationSession.List
         return state == State.READY;
     }
 
+    boolean reviewing() {
+        return state == State.REVIEW;
+    }
+
     void noEditor(Runnable standalone) {
         this.standalone = standalone;
         draft.resetDraft();
