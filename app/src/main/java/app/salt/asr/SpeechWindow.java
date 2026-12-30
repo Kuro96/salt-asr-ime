@@ -31,6 +31,10 @@ final class SpeechWindow {
         return INCOMPLETE.matcher(text).find();
     }
 
+    void streamingPreview(String preview) {
+        text = preview;
+    }
+
     int start(DictationPrefs.Options current, int first, int confirmed, int until, int span) {
         if (current != options) {
             options = current;

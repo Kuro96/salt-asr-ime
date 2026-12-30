@@ -40,6 +40,7 @@ public final class DictationActivity extends Activity implements DictationPanel.
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                 | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         panel = new DictationPanel(this, standalone ? "复制并返回" : "确定", this, null);
+        session = new DictationSession(this, panel);
         panel.setLanguage(languageChoice().title());
         new Ui(this).activityInsets(this, panel);
         setContentView(panel);
@@ -50,7 +51,6 @@ public final class DictationActivity extends Activity implements DictationPanel.
                     == Configuration.UI_MODE_NIGHT_YES;
             getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : mask, mask);
         }
-        session = new DictationSession(this, panel);
         panel.reset(true);
     }
 
@@ -79,7 +79,7 @@ public final class DictationActivity extends Activity implements DictationPanel.
         } else {
             DictationPrefs.Language choice = languageChoice();
             panel.setLanguage(choice.title());
-            session.start(DictationPrefs.options(this).withLanguage(choice.modelName()));
+            session.start(DictationPrefs.options(this).withLanguage(choice));
         }
     }
 
@@ -122,14 +122,13 @@ public final class DictationActivity extends Activity implements DictationPanel.
     }
 
     private DictationPrefs.Language languageChoice() {
-        return selected != null ? selected : DictationPrefs.languageForTag(
-                SharedConfig.active(this).getString(DictationPrefs.LANGUAGE, ""));
+        return session.selection().language(this, selected);
     }
 
     @Override public void language() {
-        panel.chooseLanguage(languageChoice().tag(), choice -> {
+        panel.chooseLanguage(session.selection().languages(this), languageChoice().tag(), choice -> {
             selected = choice;
-            session.language(choice.modelName());
+            session.language(choice);
             panel.setLanguage(choice.title());
         });
     }

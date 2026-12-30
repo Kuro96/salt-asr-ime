@@ -214,8 +214,7 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
     }
 
     private DictationPrefs.Language preferredLanguage() {
-        return selected != null ? selected : DictationPrefs.languageForTag(
-                SharedConfig.active(this).getString(DictationPrefs.LANGUAGE, ""));
+        return session.selection().language(this, selected);
     }
 
     private boolean connected() {
@@ -252,7 +251,7 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
         returnAfterSubmit = SharedConfig.active(this).getBoolean(DictationPrefs.RETURN_TO_KEYBOARD, true);
         DictationPrefs.Language choice = preferredLanguage();
         panel.setLanguage(choice.title());
-        session.start(DictationPrefs.options(this).withLanguage(choice.modelName()));
+        session.start(DictationPrefs.options(this).withLanguage(choice));
     }
 
     @Override public void stop() {
@@ -302,9 +301,9 @@ public final class VoiceIme extends InputMethodService implements DictationPanel
     }
 
     @Override public void language() {
-        panel.chooseLanguage(preferredLanguage().tag(), choice -> {
+        panel.chooseLanguage(session.selection().languages(this), preferredLanguage().tag(), choice -> {
             selected = choice;
-            session.language(choice.modelName());
+            session.language(choice);
             panel.setLanguage(choice.title());
         });
     }

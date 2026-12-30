@@ -24,6 +24,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 
@@ -239,17 +240,21 @@ final class DictationPanel extends LinearLayout implements DictationSession.List
         language.setText(languageName);
     }
 
-    void chooseLanguage(String selected, Consumer<DictationPrefs.Language> listener) {
+    void chooseLanguage(List<DictationPrefs.Language> choices, String selected,
+                        Consumer<DictationPrefs.Language> listener) {
         // A focusable popup can restart the underlying editor when it closes.
         LinearLayout list = ui.column();
-        for (DictationPrefs.Language choice : DictationPrefs.languages()) {
+        for (DictationPrefs.Language choice : choices) {
             boolean active = choice.tag().equals(selected);
             Button button = ui.button((active ? "✓  " : "") + choice.title(), active, () -> {
                 closeLanguages();
-                listener.accept(choice);
+                if (!active) listener.accept(choice);
                 updateButtons();
             });
             ui.add(list, button, 1);
+        }
+        if (choices.size() <= 1) {
+            ui.add(list, ui.text("在设置 → 模型文件中添加其他语言", 14, ui.secondary, false), 4);
         }
         languages.addView(list);
         languages.scrollTo(0, 0);

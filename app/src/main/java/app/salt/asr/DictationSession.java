@@ -57,11 +57,15 @@ final class DictationSession {
         volatile int confirmed;
         volatile int finalFrames;
         final SpeechWindow window = new SpeechWindow();
+        final ModelFiles.Selection selection;
+        final int previewInterval;
         int first;
         final LinkedBlockingQueue<float[]> frames = new LinkedBlockingQueue<>();
 
-        Recording(DictationPrefs.Options options) {
+        Recording(DictationPrefs.Options options, ModelFiles.Selection selection) {
             this.options = options;
+            this.selection = selection;
+            previewInterval = selection.model().runtime == ModelFiles.Runtime.TINYASR ? 8 * WINDOW : PREVIEW_INTERVAL;
         }
     }
 
@@ -70,9 +74,14 @@ final class DictationSession {
         this.listener = listener;
     }
 
+    ModelFiles.Selection selection() {
+        return current == null ? ModelFiles.selected(context) : current.selection;
+    }
+
     void start(DictationPrefs.Options options) {
         if (current != null) return;
-        if (!ModelFiles.ready(context)) {
+        ModelFiles.Selection selected = selection();
+        if (!selected.pack().ready(context)) {
             listener.failed("未安装离线模型");
             return;
         }
@@ -80,16 +89,16 @@ final class DictationSession {
             listener.failed("未授权麦克风");
             return;
         }
-        Recording recording = new Recording(options);
+        Recording recording = new Recording(options, selected);
         current = recording;
-        Transcriber.begin(context);
+        Transcriber.begin(context, selected);
         listener.starting();
         MICROPHONE.execute(() -> capture(recording));
     }
 
-    void language(String name) {
+    void language(DictationPrefs.Language language) {
         if (current == null || current.stop) return;
-        current.options = current.options.withLanguage(name);
+        current.options = current.options.withLanguage(language);
         Transcriber.cancelObsolete();
     }
 
@@ -304,7 +313,7 @@ final class DictationSession {
                 recording.previewBusy = true;
                 Transcriber.submit(() -> {
                     try {
-                        if (!recording.cancelled) Transcriber.prepare(context);
+                        if (!recording.cancelled) Transcriber.prepare(context, recording.options);
                     } finally {
                         recording.previewBusy = false;
                     }
@@ -321,10 +330,10 @@ final class DictationSession {
                 until = processed;
             } else continue;
             lastPreview = until;
-            nextPreview = until + PREVIEW_INTERVAL;
+            nextPreview = until + recording.previewInterval;
             recording.previewBusy = true;
             DictationPrefs.Options options = recording.options;
-            // The detector only appends beyond 'until'. Copy the needed slice on the worker.
+            // The detector only appends beyond 'until'. The worker reads up to this snapshot.
             Transcriber.submit(() -> preview(recording, audio, until, options));
         }
         if (recording.cancelled) return new float[0];
@@ -336,7 +345,16 @@ final class DictationSession {
                           DictationPrefs.Options options, boolean finalPass) throws IOException {
         if (recording.cancelled || options != recording.options || !finalPass && recording.stop) return "";
         SpeechWindow window = recording.window;
-        int span = Transcriber.windowSamples();
+        ModelFiles.Model model = Transcriber.recordingModel();
+        if (model.runtime == ModelFiles.Runtime.TINYASR) {
+            // TinyASR keeps the decoder state and commits its own sentence boundaries.
+            // Always finish the stream, even when the preview consumed the last frame.
+            String text = Transcriber.decode(context, audio, recording.first, until, options,
+                    () -> recording.cancelled || options != recording.options, finalPass);
+            if (!finalPass) window.streamingPreview(text);
+            return text;
+        }
+        int span = model.windowSamples;
         int from = window.start(options, recording.first, recording.confirmed, until, span);
         int first = window.firstFrame();
         // An in-flight preview may already cover the final speech, or provide the
@@ -349,18 +367,18 @@ final class DictationSession {
         // Allow one extra step to recover a delayed preview or retry a missed
         // seam. Longer backlogs are handled by the final native decode.
         if (!finalPass && until - from > span + PREVIEW_INTERVAL && until != recording.confirmed) return "";
-        String words = Transcriber.decode(context, Arrays.copyOfRange(audio, from, until), options, obsolete);
+        String words = Transcriber.decode(context, audio, from, until, options, obsolete, finalPass);
         if (obsolete.getAsBoolean()) return "";
         String text = window.merge(from, until, words);
         if (text.isEmpty() && from > first && (finalPass || until == recording.confirmed)
                 && !obsolete.getAsBoolean()) {
             from = first;
-            words = Transcriber.decode(context, Arrays.copyOfRange(audio, from, until), options, obsolete);
+            words = Transcriber.decode(context, audio, from, until, options, obsolete, finalPass);
             text = window.merge(from, until, words);
         }
         if (text.isEmpty() && finalPass && from != recording.first && !obsolete.getAsBoolean()) {
             // A silent tail or uncertain seam must never discard a whole dictation.
-            return Transcriber.decode(context, Arrays.copyOfRange(audio, recording.first, until), options, obsolete);
+            return Transcriber.decode(context, audio, recording.first, until, options, obsolete, true);
         }
         return text;
     }

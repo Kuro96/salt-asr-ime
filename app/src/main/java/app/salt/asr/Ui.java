@@ -7,6 +7,8 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.view.Gravity;
@@ -89,6 +91,19 @@ final class Ui {
         view.setPadding(dp(3), 0, dp(3), 0);
         view.setOnClickListener(ignored -> action.run());
         return view;
+    }
+
+    Button actionButton(String label, boolean primary, Runnable action) {
+        Button button = button(label, primary, action);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(dp(10));
+        shape.setColor(primary ? accent : surface);
+        RippleDrawable ripple = new RippleDrawable(ColorStateList.valueOf(0x405e899e), shape, null);
+        button.setBackground(new InsetDrawable(ripple, 0, dp(4), 0, dp(4)));
+        button.setTextColor(primary ? background : accent);
+        button.setAutoSizeTextTypeUniformWithConfiguration(12, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        button.setPadding(dp(10), 0, dp(10), 0);
+        return button;
     }
 
     void add(LinearLayout column, View child, int marginTop) {

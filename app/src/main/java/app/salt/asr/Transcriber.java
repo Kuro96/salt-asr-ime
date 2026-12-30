@@ -14,7 +14,7 @@ final class Transcriber {
     private enum State { UNLOADED, LOADING, LOADED, PREWARMED, RELEASING }
 
     private static final ScheduledThreadPoolExecutor WORKER = new ScheduledThreadPoolExecutor(1);
-    private static LiteRecognizer recognizer;
+    private static Recognizer recognizer;
     private static volatile ModelFiles.Engine recording;
     private static volatile ModelFiles.Engine activeEngine;
     private static BooleanSupplier activeObsolete;
@@ -46,13 +46,12 @@ final class Transcriber {
         }
     }
 
-    static void beforeRemoval(ModelFiles.Model model) throws IOException {
-        if (recording != null && recording.model() == model) throw new IOException("请先结束听写");
-        if (recognizer != null && recognizer.engine.model() == model) release("移除模型");
+    static void beforeRemoval(ModelFiles.Pack pack) throws IOException {
+        if (recording != null && recording.pack() == pack) throw new IOException("请先结束听写");
+        if (recognizer != null && recognizer.engine.pack() == pack) release("移除模型文件");
     }
 
-    static void begin(Context context) {
-        ModelFiles.Selection selected = ModelFiles.selected(context);
+    static void begin(Context context, ModelFiles.Selection selected) {
         WORKER.execute(() -> {
             // A prewarm queued before this recording can still be loading when begin() is called.
             if (sessions == 0) recording = selected.engine(isPrewarmed());
@@ -69,6 +68,7 @@ final class Transcriber {
         WORKER.execute(() -> {
             if (--sessions != 0) return;
             recording = null;
+            if (recognizer != null) recognizer.reset();
             releaseIfChanged(context);
             if (state == State.LOADED) scheduleRelease();
         });
@@ -82,6 +82,10 @@ final class Transcriber {
 
     static boolean isPrewarmed() {
         return state == State.PREWARMED;
+    }
+
+    static boolean canRelease() {
+        return activeEngine != null && state != State.RELEASING;
     }
 
     static boolean isLoading() {
@@ -105,7 +109,7 @@ final class Transcriber {
     }
 
     private static String describe(ModelFiles.Engine engine, String message) {
-        return engine.model().size + " · " + engine.backend() + " · " + message;
+        return engine.pack().title + "（" + engine.backend() + "）：" + message;
     }
 
     static String commandStatus(Context context, boolean prewarm) {
@@ -115,7 +119,7 @@ final class Transcriber {
             return describe(active, isLoading() ? "加载后释放" : "正在释放");
         }
         ModelFiles.Engine target = ModelFiles.selected(context).engine(true);
-        if (!target.model().ready(context)) return "未安装离线模型";
+        if (!target.pack().ready(context)) return "未安装离线模型";
         if (busyWithOtherEngine(target)) return "请先结束听写";
         return describe(target, isPrewarmed() && target.equals(active) ? "已预热" : "正在预热");
     }
@@ -135,9 +139,9 @@ final class Transcriber {
         return target.backend();
     }
 
-    static void prepare(Context context) {
-        if (isPrewarmed()) return;
+    static void prepare(Context context, DictationPrefs.Options options) {
         try {
+            recording = recording.forLanguage(options.language());
             load(context, recording);
         } catch (IOException e) {
             // The final decode will retry and report a persistent load failure.
@@ -145,8 +149,8 @@ final class Transcriber {
         }
     }
 
-    static int windowSamples() {
-        return recording.model().windowSamples;
+    static ModelFiles.Model recordingModel() {
+        return recording.model();
     }
 
     // The worker cannot close the native handle until it clears activeObsolete under this lock.
@@ -154,9 +158,12 @@ final class Transcriber {
         if (activeObsolete != null && activeObsolete.getAsBoolean()) recognizer.cancel();
     }
 
-    static String decode(Context context, float[] audio, DictationPrefs.Options options,
-                         BooleanSupplier obsolete) throws IOException {
+    static String decode(Context context, float[] audio, int from, int until,
+                         DictationPrefs.Options options, BooleanSupplier obsolete, boolean finish) throws IOException {
         if (obsolete.getAsBoolean()) return "";
+        // A language picked on the panel is local to the recording. The file
+        // participates in engine identity so a different language reloads weights.
+        recording = recording.forLanguage(options.language());
         load(context, recording);
         synchronized (Transcriber.class) {
             if (obsolete.getAsBoolean()) return "";
@@ -164,7 +171,7 @@ final class Transcriber {
             activeObsolete = obsolete;
         }
         try {
-            String text = recognizer.decode(audio, options);
+            String text = recognizer.decode(audio, from, until, options, finish);
             return obsolete.getAsBoolean() ? "" : text;
         } finally {
             synchronized (Transcriber.class) {
@@ -175,15 +182,18 @@ final class Transcriber {
 
     private static void load(Context context, ModelFiles.Engine target) throws IOException {
         if (recognizer != null && recognizer.engine.equals(target)) return;
-        if (!target.model().ready(context)) throw new IOException("请先在设置中安装离线模型。");
+        if (!target.pack().ready(context)) throw new IOException("请先在设置中安装 " + target.pack().title + "。");
         if (recognizer != null) release("切换模型或计算设备");
         activeEngine = target;
         state = State.LOADING;
         try {
-            recognizer = new LiteRecognizer(context, target);
+            recognizer = switch (target.model().runtime) {
+                case TINYASR -> new TinyRecognizer(context, target);
+                case LITERT -> new LiteRecognizer(context, target);
+            };
             state = State.LOADED;
         } catch (LinkageError e) {
-            throw new IOException("无法启动 LiteRT-LM，请检查安装包和系统版本。", e);
+            throw new IOException("无法启动 " + target.model().runtime.title + "，请检查安装包和系统版本。", e);
         } finally {
             if (recognizer == null) {
                 activeEngine = null;

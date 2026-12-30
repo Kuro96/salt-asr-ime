@@ -36,15 +36,17 @@ public final class SettingsActivity extends Activity {
     private static final String MIC_REQUESTED = "mic_requested";
     private Ui ui;
     private SharedPreferences prefs;
-    private TextView modelStatus;
-    private TextView backend;
-    private ModelFiles.Model importing;
+    private ModelSetting model;
+    private ModelSetting files;
+    private ModelSetting backend;
+    private ModelSetting language;
+    private TextView transferStatus;
+    private ModelFiles.Pack importing;
     private TextView inputStatus;
     private TextView currentIme;
     private TextView lastEntry;
     private ProgressBar progress;
     private TextView permission;
-    private TextView language;
     private TextView hotwords;
     private TextView corrections;
     private TextView directory;
@@ -55,7 +57,7 @@ public final class SettingsActivity extends Activity {
         super.onCreate(state);
         prefs = DictationPrefs.get(this);
         if (state != null && state.containsKey("importing")) {
-            importing = ModelFiles.Model.valueOf(state.getString("importing"));
+            importing = ModelFiles.Pack.valueOf(state.getString("importing"));
         }
         ui = new Ui(this);
         LinearLayout root = ui.column();
@@ -78,11 +80,18 @@ public final class SettingsActivity extends Activity {
         LinearLayout page = ui.column();
         page.setPadding(0, 0, 0, ui.dp(16));
         scroll.addView(page);
-        modelStatus = setting(page, "离线模型", this::modelActions);
+        model = new ModelSetting(page, "离线模型", "选择模型", true, this::modelActions);
+        transferStatus = ui.text("", 14, ui.secondary, false);
+        transferStatus.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(4));
+        ui.add(page, transferStatus, 0);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         ui.add(page, progress, 0);
-        backend = setting(page, "计算设备", this::chooseBackend);
+        files = new ModelSetting(page, "模型文件", "管理文件", false,
+                () -> manageFiles(ModelFiles.selected(this).model()));
+        language = new ModelSetting(page, "识别语言", "选择语言", false, this::chooseLanguage);
+        backend = new ModelSetting(page, "计算设备", "选择设备", false, this::chooseBackend);
+        section(page, "语音输入");
         permission = setting(page, "麦克风", this::askForMic);
         inputStatus = setting(page, "启用语音输入法", () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
         currentIme = setting(page, "切换键盘", () -> getSystemService(InputMethodManager.class).showInputMethodPicker());
@@ -90,7 +99,6 @@ public final class SettingsActivity extends Activity {
         lastEntry = setting(page, "测试输入", this::testInput);
 
         section(page, "听写");
-        language = setting(page, "识别语言", this::chooseLanguage);
         punctuation = setting(page, "标点", this::choosePunctuation);
         addSwitch(page, "切到语音输入时自动录音", DictationPrefs.AUTO_START);
         addSwitch(page, "说完自动停止录音", DictationPrefs.AUTO_STOP);
@@ -129,6 +137,35 @@ public final class SettingsActivity extends Activity {
         return summary;
     }
 
+    private final class ModelSetting {
+        final LinearLayout row = ui.row();
+        final TextView summary = ui.text("", 14, ui.secondary, false);
+        final Button button;
+
+        ModelSetting(LinearLayout page, String title, String label, boolean primary, Runnable action) {
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(ui.selectable(ui.background));
+            row.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
+            LinearLayout text = ui.column();
+            text.setPadding(0, 0, ui.dp(12), 0);
+            ui.add(text, ui.text(title, 16, ui.ink, false), 0);
+            ui.add(text, summary, 2);
+            row.addView(text, new LinearLayout.LayoutParams(0, Ui.WRAP, 1));
+            button = ui.actionButton(label, primary, action);
+            button.setMinimumWidth(ui.dp(92));
+            row.addView(button, new LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
+            row.setOnClickListener(v -> button.performClick());
+            row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            ui.add(page, row, 0);
+        }
+
+        void enable(boolean enabled) {
+            row.setEnabled(enabled);
+            button.setEnabled(enabled);
+            button.setAlpha(enabled ? 1f : 0.5f);
+        }
+    }
+
     private void addSwitch(LinearLayout group, String label, String key) {
         Switch toggle = new Switch(this);
         toggle.setText(label);
@@ -163,15 +200,31 @@ public final class SettingsActivity extends Activity {
     private void refreshModel() {
         ModelFiles.Status status = ModelFiles.status();
         ModelFiles.Selection selected = ModelFiles.selected(this);
-        backend.setText(selected.mode().title);
-        if (status.operation() == ModelFiles.Operation.TRANSFER) {
-            modelStatus.setText(getString(R.string.transfer_progress, status.percent(), status.message()));
-        } else if (!status.message().isEmpty()) {
-            modelStatus.setText(status.message());
-        } else {
-            modelStatus.setText(selected.model().ready(this) ? selected.model().label : "选择模型，下载或导入");
+        boolean separate = selected.pack().language != null;
+        boolean cpuOnly = !selected.model().runtime.supportsGpu;
+        boolean transferring = status.operation() == ModelFiles.Operation.TRANSFER;
+        boolean ready = selected.pack().ready(this);
+        model.summary.setText(ready ? selected.model().title + (cpuOnly ? "（CPU）" : "") : "尚未安装");
+        model.button.setText(transferring ? "停止传输" : ready ? "切换模型" : "选择模型");
+        model.enable(status.operation() != ModelFiles.Operation.REMOVAL);
+        files.row.setVisibility(separate ? View.VISIBLE : View.GONE);
+        backend.row.setVisibility(cpuOnly ? View.GONE : View.VISIBLE);
+        backend.summary.setText(selected.mode().title);
+        files.enable(!status.busy());
+        backend.enable(!status.busy());
+        language.enable(!separate || !status.busy());
+        refreshLanguage();
+        if (separate) {
+            List<DictationPrefs.Language> installed = selected.languages(this);
+            String[] names = new String[installed.size()];
+            for (int i = 0; i < names.length; i++) names[i] = installed.get(i).title();
+            files.summary.setText(names.length == 0 ? "选择语言，下载或导入"
+                    : getString(R.string.installed_languages, String.join("、", names)));
         }
-        modelStatus.setAccessibilityLiveRegion(status.busy()
+        transferStatus.setVisibility(status.message().isEmpty() ? View.GONE : View.VISIBLE);
+        transferStatus.setText(transferring
+                ? getString(R.string.transfer_progress, status.percent(), status.message()) : status.message());
+        transferStatus.setAccessibilityLiveRegion(status.busy()
                 ? View.ACCESSIBILITY_LIVE_REGION_NONE : View.ACCESSIBILITY_LIVE_REGION_POLITE);
         progress.setVisibility(status.busy() ? View.VISIBLE : View.GONE);
         progress.setIndeterminate(status.operation() == ModelFiles.Operation.REMOVAL);
@@ -179,58 +232,15 @@ public final class SettingsActivity extends Activity {
     }
 
     private void modelActions() {
-        ModelFiles.Status status = ModelFiles.status();
-        if (status.operation() == ModelFiles.Operation.REMOVAL) return;
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("离线模型")
-                .setNegativeButton("返回", null);
-        if (status.busy()) {
-            dialog.setMessage(modelStatus.getText())
-                    .setPositiveButton("停止传输", (d, which) -> ModelFiles.cancel());
-        } else {
-            ModelFiles.Model current = ModelFiles.selected(this).model();
-            ModelFiles.Model[] models = ModelFiles.Model.values();
-            String[] titles = new String[models.length];
-            for (int i = 0; i < models.length; i++) {
-                ModelFiles.Model model = models[i];
-                String state = model.ready(this) ? (current == model ? "使用中" : "已安装")
-                        : model.partial(this).exists() ? "未完成" : "未安装";
-                titles[i] = model.label + "\n" + state;
-            }
-            dialog.setItems(titles, (d, which) -> manageModel(models[which]));
+        if (ModelFiles.status().operation() == ModelFiles.Operation.TRANSFER) {
+            ModelFiles.cancel();
+        } else if (!ModelFiles.status().busy()) {
+            new ModelPicker(this, ui, this::pickModel).showModels();
         }
-        dialog.show();
     }
 
-    private void manageModel(ModelFiles.Model model) {
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(model.label)
-                .setNegativeButton("返回", null);
-        if (!model.ready(this)) {
-            String[] items = model.partial(this).exists()
-                    ? new String[]{"继续下载（hf-mirror.com）", "导入文件", "清除下载"}
-                    : new String[]{"下载并使用（hf-mirror.com）", "导入文件"};
-            dialog.setItems(items, (d, which) -> {
-                if (which == 0) ModelFiles.install(this, model, null);
-                else if (which == 1) pickModel(model);
-                else confirmRemoval(model);
-            });
-        } else if (model != ModelFiles.selected(this).model()) {
-            dialog.setItems(new String[]{"使用此模型", "移除模型"}, (d, which) -> {
-                if (which == 0) ModelFiles.select(this,
-                        new ModelFiles.Selection(model, ModelFiles.selected(this).mode()));
-                else confirmRemoval(model);
-            });
-        } else {
-            boolean warm = Transcriber.isPrewarmed();
-            String prewarm = "预热模型（" + ModelFiles.selected(this).engine(true).backend() + "）";
-            String[] items = warm ? new String[]{"释放模型", "移除模型"}
-                    : new String[]{prewarm, "释放模型", "移除模型"};
-            dialog.setItems(items, (d, which) -> {
-                if (which == items.length - 1) confirmRemoval(model);
-                else ModelControlService.request(this, warm || which == 1
-                        ? ModelControlService.RELEASE : ModelControlService.PREWARM, true);
-            });
-        }
-        dialog.show();
+    private void manageFiles(ModelFiles.Model model) {
+        if (!ModelFiles.status().busy()) new ModelPicker(this, ui, this::pickModel).showFiles(model);
     }
 
     private void chooseBackend() {
@@ -244,7 +254,7 @@ public final class SettingsActivity extends Activity {
         for (int i = 0; i < modes.length; i++) titles[i] = modes[i].title;
         new AlertDialog.Builder(this).setTitle("计算设备")
                 .setSingleChoiceItems(titles, selected.mode().ordinal(), (d, which) -> {
-                    ModelFiles.select(this, new ModelFiles.Selection(selected.model(), modes[which]));
+                    ModelFiles.select(this, new ModelFiles.Selection(selected.pack(), modes[which]));
                     d.dismiss();
                 }).setNegativeButton("取消", null).show();
     }
@@ -297,8 +307,7 @@ public final class SettingsActivity extends Activity {
     private void refreshPreferences() {
         lastEntry.setText(getString(R.string.last_entry, prefs.getString(VoiceIme.LAST_ENTRY, "未收到输入请求")));
         SharedPreferences source = SharedConfig.active(this);
-        DictationPrefs.Language selected = DictationPrefs.languageForTag(source.getString(DictationPrefs.LANGUAGE, ""));
-        language.setText(selected.title());
+        refreshLanguage();
         punctuation.setText(DictationPrefs.punctuation(source).title);
         directory.setText(SharedConfig.status());
         String words = DictationPrefs.options(this).hotwords();
@@ -318,8 +327,8 @@ public final class SettingsActivity extends Activity {
         return getString(R.string.dictionary_count, count);
     }
 
-    private void pickModel(ModelFiles.Model model) {
-        importing = model;
+    private void pickModel(ModelFiles.Pack pack) {
+        importing = pack;
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_MODEL);
     }
@@ -342,19 +351,22 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private void confirmRemoval(ModelFiles.Model model) {
-        boolean ready = model.ready(this);
-        new AlertDialog.Builder(this).setTitle(ready ? "移除离线模型？" : "清除下载？")
-                .setMessage(model.label + (ready ? "\n同时移除此模型的 CPU 和 GPU 缓存。" : "\n删除未完成的下载。"))
-                .setNegativeButton("取消", null)
-                .setPositiveButton("移除", (dialog, which) -> ModelFiles.remove(this, model))
-                .show();
+    private void refreshLanguage() {
+        ModelFiles.Selection selected = ModelFiles.selected(this);
+        language.summary.setText(selected.pack().language != null && !selected.pack().ready(this)
+                ? "请先安装模型文件" : selected.language(this, null).title());
     }
 
     private void chooseLanguage() {
-        if (managed()) return;
-        List<DictationPrefs.Language> languages = DictationPrefs.languages();
-        String tag = prefs.getString(DictationPrefs.LANGUAGE, "");
+        ModelFiles.Selection selected = ModelFiles.selected(this);
+        boolean separate = selected.pack().language != null;
+        if (separate && (!selected.pack().ready(this) || ModelFiles.status().busy())) {
+            manageFiles(selected.model());
+            return;
+        }
+        if (!separate && managed()) return;
+        List<DictationPrefs.Language> languages = selected.languages(this);
+        String tag = selected.language(this, null).tag();
         int checked = 0;
         String[] titles = new String[languages.size()];
         for (int i = 0; i < languages.size(); i++) {
@@ -362,13 +374,19 @@ public final class SettingsActivity extends Activity {
             titles[i] = entry.title();
             if (entry.tag().equals(tag)) checked = i;
         }
-        new AlertDialog.Builder(this).setTitle("识别语言").setNegativeButton("取消", null)
-                .setSingleChoiceItems(titles, checked, (dialog, index) -> {
-                    prefs.edit().putString(DictationPrefs.LANGUAGE, languages.get(index).tag()).apply();
-                    DictationPrefs.invalidate();
-                    refreshPreferences();
-                    dialog.dismiss();
-                }).show();
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("识别语言").setNegativeButton("取消", null);
+        if (separate) dialog.setNeutralButton("管理模型文件", (d, which) -> manageFiles(selected.model()));
+        dialog.setSingleChoiceItems(titles, checked, (d, index) -> {
+            String choice = languages.get(index).tag();
+            if (separate) {
+                ModelFiles.select(this, new ModelFiles.Selection(selected.model().forLanguage(choice), selected.mode()));
+            } else {
+                prefs.edit().putString(DictationPrefs.LANGUAGE, choice).apply();
+                DictationPrefs.invalidate();
+                refreshPreferences();
+            }
+            d.dismiss();
+        }).show();
     }
 
     private boolean managed() {

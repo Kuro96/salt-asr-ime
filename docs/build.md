@@ -37,14 +37,20 @@ rustup target add aarch64-linux-android
 | 输入与上屏 | [VoiceIme](../app/src/main/java/app/salt/asr/VoiceIme.java)、[DictationActivity](../app/src/main/java/app/salt/asr/DictationActivity.java) | 连接输入框、独立听写、交付文字 |
 | 草稿编辑 | [DictationPanel](../app/src/main/java/app/salt/asr/DictationPanel.java)、[DraftEditor](../app/src/main/java/app/salt/asr/DraftEditor.java)、[CorrectionActivity](../app/src/main/java/app/salt/asr/CorrectionActivity.java) | 操作面板、选区、撤销、键盘修正 |
 | 录音与预览 | [DictationSession](../app/src/main/java/app/salt/asr/DictationSession.java)、[SpeechWindow](../app/src/main/java/app/salt/asr/SpeechWindow.java)、[SpeakerFilter](../app/src/main/java/app/salt/asr/SpeakerFilter.java) | 停顿检测、长句衔接、说话人过滤 |
-| 离线识别 | [ModelFiles](../app/src/main/java/app/salt/asr/ModelFiles.java)、[Transcriber](../app/src/main/java/app/salt/asr/Transcriber.java)、[JNI 识别器](../native/litert/recognizer.cc) | 模型校验、加载和释放、解码与取消 |
+| 离线识别 | [ModelFiles](../app/src/main/java/app/salt/asr/ModelFiles.java)、[Transcriber](../app/src/main/java/app/salt/asr/Transcriber.java)、[LiteRT-LM](../native/litert/recognizer.cc)、[TinyASR](../native/tinyasr/stream.rs) | 模型校验、加载和释放、解码与取消 |
 | 设置与词表 | [DictationPrefs](../app/src/main/java/app/salt/asr/DictationPrefs.java)、[SharedConfig](../app/src/main/java/app/salt/asr/SharedConfig.java) | 听写偏好、热词、纠错和共享配置 |
+
+### 模型与文件
+
+`ModelFiles.Model` 定义设置页中的模型、运行时和下载目录。`Pack` 定义可独立安装的文件及其校验信息。Qwen3-ASR 每款模型使用一份多语文件。按语言拆分权重的模型为每份文件指定语言代码，设置页据此显示 **模型文件**，识别语言列表只提供已安装的文件。
+
+默认文件按模型保存在本机。听写面板和外部调用可以临时指定语言。`Engine` 按实际文件和计算设备区分，同一个模型切换文件时会重新加载权重，沿用本次录音。
 
 ### 一次听写如何处理
 
 1. 麦克风线程采集音频。检测线程用 Silero 每 512 个采样点判断一次人声。开启说话人过滤时，确认属于旁人的片段会替换成等长静音，再交给停录判断和识别。
-2. 确认人声后开始加载模型，约 0.5 秒后尝试首次预览。连续说话时约每 3 秒尝试更新，上一轮仍在识别时跳过。长句按重叠字词衔接，衔接不可靠时扩大回看范围，必要时重新识别整段。
-3. 识别、预热和释放共用一个工作线程。取消时，JNI 识别器在音频编码、预填充和逐词解码之间检查取消信号。停录时可复用已覆盖完整语音的结果。
+2. 确认人声后开始加载模型，约 0.5 秒后尝试首次预览。Qwen3-ASR 连续说话时约每 3 秒尝试更新，长句按重叠字词衔接，必要时重新识别整段。TinyASR 约每 256 毫秒尝试更新，只送入新音频。停录时结束流式会话，若裁剪后的录音比上次预览短，则按最终长度重放。
+3. 识别、预热和释放共用一个工作线程。取消时，Qwen3-ASR 在编码、预填充和逐词解码之间检查取消信号，TinyASR 在两批音频之间检查。
 4. 面板把预览更新到本次录音对应的草稿选区。用户手动编辑后，整句结果保留作对照。确认上屏时再核对目标输入框并写入文字。
 
 ## 自动检查

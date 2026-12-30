@@ -6,4 +6,5 @@
     <string name="last_entry">上次切入：%1$s</string>
     <string name="dictionary_count">%1$d 条</string>
     <string name="transfer_progress">%1$d%%　%2$s</string>
+    <string name="installed_languages">已安装：%1$s</string>
 </resources>

@@ -6,30 +6,31 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 
-/** Created, used and closed on the recognition worker. Only cancel crosses threads. */
-final class LiteRecognizer implements AutoCloseable {
+final class LiteRecognizer extends Recognizer {
     static { System.loadLibrary("salt_litert"); }
 
-    final ModelFiles.Engine engine;
     private final long handle;
 
     LiteRecognizer(Context context, ModelFiles.Engine engine) throws IOException {
-        this.engine = engine;
-        ModelFiles.Model model = engine.model();
+        super(engine);
+        ModelFiles.Pack file = engine.pack();
         // XNNPACK and OpenCL use distinct filenames. The large model's CPU
         // audio encoder can reuse the same cached weights on both backends.
-        File cache = model.cache(context);
+        File cache = file.cache(context);
         Files.createDirectories(cache.toPath());
-        handle = open(utf8(model.file(context).getPath()), utf8(cache.getPath()),
-                model == ModelFiles.Model.LARGE, engine.gpu());
+        handle = open(utf8(file.file(context).getPath()), utf8(cache.getPath()),
+                engine.model() == ModelFiles.Model.LARGE, engine.gpu());
     }
 
-    void start() { setCancelled(handle, false); }
-    void cancel() { setCancelled(handle, true); }
+    @Override void start() { setCancelled(handle, false); }
+    @Override void cancel() { setCancelled(handle, true); }
 
-    String decode(float[] audio, DictationPrefs.Options options) throws IOException {
-        byte[] text = recognize(handle, audio, utf8(options.hotwords()), utf8(options.language()));
+    @Override String decode(float[] audio, int from, int until, DictationPrefs.Options options,
+                            boolean finish) throws IOException {
+        byte[] text = recognize(handle, Arrays.copyOfRange(audio, from, until),
+                utf8(options.hotwords()), utf8(options.language().modelName()));
         return new String(text, StandardCharsets.UTF_8);
     }
 

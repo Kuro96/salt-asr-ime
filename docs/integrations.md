@@ -25,7 +25,7 @@
 | 调用方式 | 文字去向 |
 | --- | --- |
 | 切换到系统 `voice` 输入法子类型 | Salt 在确认上屏时通过 `InputConnection` 写入当前输入框。 |
-| 以接收结果的方式启动 `android.speech.action.RECOGNIZE_SPEECH` | 用户点 **确定** 后，从 `RecognizerIntent.EXTRA_RESULTS` 读取文字。可用 `RecognizerIntent.EXTRA_LANGUAGE` 指定识别语言。 |
+| 以接收结果的方式启动 `android.speech.action.RECOGNIZE_SPEECH` | 用户点 **确定** 后，从 `RecognizerIntent.EXTRA_RESULTS` 读取文字。可用 `RecognizerIntent.EXTRA_LANGUAGE` 指定本次识别语言。TinyASR 优先使用已安装的对应文件，缺少该语言时使用默认语言。 |
 | 只打开独立听写界面 | 用户点 **复制并返回** 后，在原输入框粘贴。 |
 
 只支持打开应用的快捷键可使用以下显式 Intent：

@@ -54,7 +54,7 @@ final class DictationPrefs {
     record Output(String original, String corrected, String ending) {
         Output(String original, String corrected) { this(original, corrected, ""); }
     }
-    record Options(String language, String hotwords, boolean autoStop, boolean firstSpeaker,
+    record Options(Language language, String hotwords, boolean autoStop, boolean firstSpeaker,
                    boolean bluetoothMic, Punctuation punctuation, List<Correction> corrections) {
         Output format(String text) {
             String original = text.trim();
@@ -73,7 +73,7 @@ final class DictationPrefs {
             return new Output(original, corrected);
         }
 
-        Options withLanguage(String override) {
+        Options withLanguage(Language override) {
             return new Options(override, hotwords, autoStop, firstSpeaker, bluetoothMic, punctuation, corrections);
         }
     }
@@ -117,7 +117,7 @@ final class DictationPrefs {
             // Keep previously disabled manual words inactive until the user opts in.
             String personal = local.getBoolean("learn", true) || local.getBoolean(AUTO_LEARN, false)
                     ? local.getString(PERSONAL, "") : "";
-            cached = new Options(languageForTag(prefs.getString(LANGUAGE, "")).modelName(),
+            cached = new Options(languageForTag(prefs.getString(LANGUAGE, "")),
                     hotwordsCsv(prefs.getString(HOTWORDS, "") + "\n" + personal),
                     prefs.getBoolean(AUTO_STOP, true), local.getBoolean(FIRST_SPEAKER, false),
                     local.getBoolean(BLUETOOTH_MIC, false), punctuation(prefs),
