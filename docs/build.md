@@ -12,19 +12,23 @@
 | Android SDK | Platform 35、Build Tools 35.0.0 |
 | Android NDK | r28c（28.2.13676358） |
 | Bazel | 7.6.1，确保 `bazel` 在 `PATH` 中 |
-| 命令行工具 | Bash、curl、tar、GNU coreutils |
+| Rust | CI 使用 1.100.1，需安装 `aarch64-linux-android` 标准库 |
+| 命令行工具 | Bash、curl（支持 `--parallel`）、tar、gzip、GNU coreutils |
 
 在仓库根目录执行。将 `ANDROID_HOME` 改为本机 SDK 目录；单独安装 NDK 时，把 `LITERT_NDK` 改为解压目录。
 
 ```sh
 export ANDROID_HOME=/path/to/android-sdk
 export LITERT_NDK="$ANDROID_HOME/ndk/28.2.13676358"
+rustup target add aarch64-linux-android
 ./gradlew :app:assembleDebug :app:lintDebug
 ```
 
-输出文件为 `app/build/outputs/apk/debug/app-debug.apk`，目标架构为 `arm64-v8a`。APK 自带 Silero VAD、[3D-Speaker CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) 和 ONNX Runtime。Qwen3-ASR 权重在设备上[单独安装](configuration.md#安装模型)。
+输出文件为 `app/build/outputs/apk/debug/app-debug.apk`，目标架构为 `arm64-v8a`。APK 自带 Silero VAD、[3D-Speaker CAM++](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) 和 ONNX Runtime。Qwen3-ASR 和 TinyASR 的识别权重在设备上[单独安装](configuration.md#安装模型)。
 
 首次构建时，[原生构建脚本](../native/build-litert.sh)下载固定版本的 LiteRT-LM，校验源码 SHA-256，再用 Bazel 编译 ARM64 JNI 库。源码和 Bazel 缓存默认放在 `~/.cache/salt-asr-work/omni`。磁盘空间不足时，可将 `SALT_LITERT_BUILD` 指向其他目录；内存不足时，可调低 `SALT_JOBS` 限制并行编译任务数。
+
+[TinyASR 构建脚本](../native/build-tinyasr.sh)下载固定版本的 [Rust 源码](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84)、许可证和配套 Silero 文件，校验 SHA-256 后用 `rustc` 和 NDK 编译 `libsalt_tinyasr.so`。配套 Silero 嵌入该库，应用的停录和说话人过滤仍使用原检测流程。
 
 ## 项目结构
 
